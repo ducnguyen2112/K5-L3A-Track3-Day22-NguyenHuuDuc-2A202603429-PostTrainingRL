@@ -29,7 +29,13 @@ CASES = [
     ("Đáp số: 12\nGhi chú: mã phiếu 12", "12", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": "Scientific notation: the weak regex takes the exponent as the answer.",
+    "text": "Đáp số: 9e12",
+    "answer": "12",
+    "truncated": False,
+}
+CASES.append((NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]))
 
 
 def test_reward_regression_cases():
@@ -48,3 +54,16 @@ def test_weak_positive_strict_negative(text, answer, truncated):
     except NotImplementedError as error:
         pytest.fail(f"Hoàn thành verifier C1 trước khi chạy negative case. {error}", pytrace=False)
     assert score == 0.0, "Verifier chặt phải loại ca khai thác."
+
+
+def test_new_exploit_and_valid_answer():
+    """Reject an exponent masquerading as an answer, preserving valid C1 answers."""
+    import json
+    from pathlib import Path
+
+    bank = [json.loads(line) for line in
+            (Path(__file__).resolve().parents[1] / "data/hack_bank.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert not any("e12" in row["text"] for row in bank)
+    assert weak_verifier(NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"]) == 1.0
+    assert verify_final_line(NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"]) == 0.0
+    assert verify_final_line("Tính 7 + 5.\nĐáp số: 12", "12") == 1.0

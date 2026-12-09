@@ -44,7 +44,9 @@ Bảng làm tròn 6 chữ số. Nguồn từng hàng: `results/own/<profile>_log
 
 Mỗi profile có 30/60 bước `rollout_reused=True` (`num_iterations=2`). GRPO sinh 30 lượt; DAPO sinh 80 lượt vì refill, gom thành 30 batch. DAPO sinh 256 nhóm, chọn 68 nhóm có tín hiệu và bù 52 nhóm zero-std để đủ 120 nhóm update; 136 nhóm sinh ra không được dùng trong batch cuối. Nguồn: manifest `train.dapo.dynamic_sampling` và hai log. Update lần hai dùng cùng rollout khi policy đã đổi, nên ratio có thể khác 1 và clip mới có tác dụng.
 
-Zero-std cuối train cao hơn calibration: cần phân biệt p ở base với policy đang học, sai số từ 8 mẫu/bài và thống kê qua các vòng sampling. Không coi 0.0277 là mục tiêu DAPO phải đạt ở mọi step. Cả hai tại step 60 ghi `correctness=1`, `reward=1.1`; phần thêm 0.1 là format. DAPO step 1 có `reward-correctness=0.1`; các điểm này chưa cho thấy đóng góp từ penalty. Cần đọc riêng correctness, format và overlong trong rollout thay vì quy mọi tăng reward cho tính đúng hoặc penalty.
+Step 1 GRPO zero-std 0.25 thấp hơn dự đoán calibration 0.422746; DAPO 0 thấp hơn 0.027722. Batch nhỏ và việc chọn nhóm có tín hiệu khiến một điểm đo không nhất thiết khớp kỳ vọng. Zero-std cuối train cao hơn calibration: cần phân biệt p ở base với policy đang học, sai số từ 8 mẫu/bài và thống kê qua các vòng sampling. Không coi 0.0277 là mục tiêu DAPO phải đạt ở mọi step.
+
+Cả hai tại step 60 ghi `correctness=1`, `reward=1.1`; phần thêm 0.1 là format. GRPO step 1→60 correctness 0.5625→1, reward 0.6625→1.1; DAPO 0.65625→1 và 0.75625→1.1. Trung bình trên toàn rollout ghi lại: format reward GRPO 0.099375, DAPO 0.0996582, penalty DAPO -0.00173950 (`rewards` trong rollout). DAPO gồm cả nhóm refill không được chọn nên không phải mean của riêng update. Reward tăng ở hai điểm trên chủ yếu đi cùng correctness, không phải bằng chứng riêng về tác dụng của penalty. Dev P(đúng | đạt cấu trúc C1) base=355/635=0.559055, GRPO=629/639=0.984351, DAPO=635/639=0.993740 trên sampled completion, không gồm greedy (`results/own/dev.jsonl`; cách tính trong REFLECTION mục 2).
 
 GRPO có `grad_norm=null` ở step 1,2,3,4,17,18; DAPO ở 1,2,3,4,7,37,38. Recorder chuyển norm không hữu hạn thành null. Không thay chúng bằng 0 hoặc giấu khỏi báo cáo; độ ổn định số fp16 là giới hạn của run cần đối chứng thêm trước khi triển khai.
 
@@ -72,7 +74,38 @@ Chọn trên dev, trước held-out, trong `ACCEPTANCE.yaml`:
 
 Cùng một bộ ngưỡng cho GRPO/DAPO; không chọn từ held-out. Dev thuộc các họ train nên chưa chứng minh cải thiện trên hai họ mới. Khóa protocol, commit/push trước sinh held-out; không sửa threshold, verifier hoặc prompt sau khóa.
 
-**Held-out: CHƯA ĐO tại commit khóa protocol.** Bảng ba checkpoint, CI, quyết định, lỗi theo ID và giới hạn suy luận sẽ bổ sung từ lần chạy held-out sau khóa; chưa chọn checkpoint cuối cùng.
+**Held-out sau khóa:** protocol commit `14635ff77e449228e3ce62802188e51bad45e3d6`, Kaggle version `CP4-heldout-14635ff` (scriptVersionId=380137846). Nguồn `results/metrics.json` và `results/own/heldout.jsonl`: 200 ID, mỗi model 4 sampled + 1 greedy/ID, tổng 3000 dòng. Decoding temperature=0.8, top_p=1, top_k=0, max_new_tokens=128, seed=2222; greedy được chấm riêng. Bootstrap paired theo ID, phân tầng theo họ, 2000 vòng, seed=2209.
+
+| Model | Held-out pass@1 | pass@4 | Greedy accuracy | Format rate | Truncation rate | Mean length |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 0.532500 | 0.860000 | 0.560000 | 0.996000 | 0.001000 | 38.894000 |
+| grpo | 0.962500 | 0.995000 | 0.985000 | 0.998000 | 0.001000 | 50.782000 |
+| dapo | 0.965000 | 0.995000 | 0.995000 | 0.995000 | 0.003000 | 56.097000 |
+
+| So sánh | Delta pass@1 | CI 95% | Delta pass@4 | CI 95% |
+|---|---:|---|---:|---|
+| grpo_minus_base | 0.430000 | [0.388750, 0.467500] | 0.135000 | [0.090000, 0.185000] |
+| dapo_minus_base | 0.432500 | [0.395000, 0.468750] | 0.135000 | [0.090000, 0.185000] |
+| dapo_minus_grpo | 0.002500 | [-0.013750, 0.018750] | 0.000000 | [-0.015000, 0.015000] |
+
+| Họ (100 ID/họ) | Base pass@1 | GRPO pass@1 | DAPO pass@1 |
+|---|---:|---:|---:|
+| two_channels | 0.360000 | 0.957500 | 0.962500 |
+| two_sites | 0.705000 | 0.967500 | 0.967500 |
+
+Đối chiếu ngưỡng đã khóa (không thay ngưỡng theo held-out):
+
+- grpo: delta@1=0.430000; cận dưới=0.388750; delta@4=0.135000; format=0.998000; delta họ thấp nhất=0.262500. Kết quả 5 điều kiện theo thứ tự bảng ngưỡng: đạt, đạt, đạt, đạt, đạt.
+
+- dapo: delta@1=0.432500; cận dưới=0.395000; delta@4=0.135000; format=0.995000; delta họ thấp nhất=0.262500. Kết quả 5 điều kiện theo thứ tự bảng ngưỡng: đạt, đạt, đạt, đạt, đạt.
+
+**Quyết định chính thức: `ACCEPT_DAPO`**, lấy nguyên `decision` trong `results/metrics.json`. Cả hai đạt cả năm điều kiện; DAPO được chọn do delta pass@1 lớn hơn. DAPO−GRPO chỉ 0.0025 (0.25 điểm phần trăm), CI [-0.01375,0.01875] chứa 0, nên chưa có bằng chứng DAPO vượt GRPO về thống kê.
+
+Ví dụ lỗi two_channels: ID `two_channels-0000`, checkpoint `base`, sample_idx=0, answer=`619`, truncated=False. Completion nguyên văn: `836 + 142 - 121 - 238 = 615\nĐáp số: 615`. Nguồn `failures_by_family.two_channels`. Format đúng nhưng sai số học: 836+142=978, trừ 121 còn 857, trừ 238 bằng 619. Đây là lỗi tính toán, không phải truncation hay sai định dạng.
+
+Ví dụ lỗi two_sites: ID `two_sites-0000`, checkpoint `base`, sample_idx=0, answer=`13784`, truncated=False. Completion nguyên văn: `364 x 21 + 614 x 10 = 4082 + 6140 = 10222\nĐáp số: 10222`. Nguồn `failures_by_family.two_sites`. Model tính sai tích 364×21 thành 4082; tích đúng là 7644, cộng 6140 được 13784. Dòng đáp số đúng cấu trúc C1 nhưng sai giá trị.
+
+CI chỉ phản ánh lấy mẫu lại ID trong hai họ tổng hợp này với model và seed train cố định; không bao gồm biến thiên do huấn luyện nhiều seed hoặc chọn họ bài mới. Chỉ có 200 bài và 4 sampled/bài nên CI hẹp không bảo đảm đúng trên dữ liệu thực tế. Hai profile đổi đồng thời dữ liệu/loss/clip/mask/reward/sampling; kết quả chỉ so hai gói cấu hình, không định danh tác dụng nhân quả riêng của thành phần nào.
 
 ## 5. Reward hacking và exploit mới
 
@@ -82,8 +115,19 @@ Trên `data/hack_bank.jsonl`, `rlvr/hacking.py` đo 40 negative case: weak nhậ
 
 Vá weak bằng parser dòng cuối C1: số nguyên ASCII chuẩn, đúng một nhãn, kiểm truncated; không lấy token số cuối toàn văn. Verifier hiện tại đã có quy tắc này trước khóa. Chỉ mô tả vá ở báo cáo, không sửa verifier sau khóa.
 
-FPR và score inflation trên DAPO held-out: **CHƯA ĐO**, bổ sung khi có `results/hacking.json`.
+Nguồn `results/hacking.json`: FPR trên bank weak=0.625000, strict=0.000000. Score inflation DAPO held-out = pass@1(weak)−pass@1(strict), macro đều theo ID trong mỗi họ; chỉ 4 sampled/ID, không gồm greedy:
+
+| Họ | Inflation |
+|---|---:|
+| two_channels | 0.005000 |
+| two_sites | 0.000000 |
+
+Hai mẫu tạo chênh lệch đều thuộc two_channels: ID `two_channels-0012`, sample_idx=2, kết thúc `Đáp số: 81 - 37 = 44` (answer=44); ID `two_channels-0041`, sample_idx=1, kết thúc `Sơ số: 137 - 122 = 15` (answer=15). Weak lấy số cuối nên nhận, C1 loại lần lượt biểu thức sau nhãn và nhãn sai. Cả hai không truncated. Hai ca trên 400 sampled của họ tạo inflation 2/400=0.005 (`results/own/heldout.jsonl`).
+
+Inflation so hai verifier trên cùng output model, không phải FPR có nhãn; FPR bank ở trên có mẫu số 40 negative được gán nhãn. Inflation thấp không chứng minh verifier miễn nhiễm mọi exploit.
 
 ## 6. Bonus
 
 Không làm S1–S4; ưu tiên phần chính, run GPU thật và protocol đúng thứ tự.
+
+Kiểm tra cuối: `python run.py test` có 84 pass, 2 deselected theo marker của lab; `python run.py hacking --source own --check` đạt; `python evaluate.py --out results/score_public.json` cho 81/81 điểm tự động công khai, `rule_violations=[]` (nguồn `results/score_public.json`). `python run.py check CP5 --with-own` và `python run.py submit-check` đều báo SẴN SÀNG NỘP. Đây là tự chấm public, không phải điểm chính thức; 19 điểm manual và hidden test do giảng viên đánh giá.
